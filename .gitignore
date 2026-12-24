@@ -2,3 +2,4 @@ audit_out/
 test_out/
 *.log
 *.tmp
+reports/
