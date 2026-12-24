@@ -1,0 +1,50 @@
+#!/bin/bash
+
+out=reports
+json=false
+
+while [ $# -ne 0 ];do
+
+	case "$1" in 
+
+		-o)
+		if [ -z "$2" ];then
+
+			echo "No Argument Found after -o! \"use --help\""
+			exit 1
+		elif [ "${2:0:1}" == "-" ];then
+			echo "Wrong Argument \"Enter output directory path after -o\""
+			exit 1
+		else
+			out="$2"
+			shift 2
+		fi;;
+	
+		--help)
+		echo "Arguments: 
+		--help : help instructions.
+		-o [destination] : destination of output directory.
+		--json : Enable JSON output" 
+		exit 0;;
+	
+		--json)
+		json=true
+		shift 1;;
+
+		*)
+		echo "Wrong Argument \"use --help\""
+		exit 1;;
+	esac
+done
+
+mkdir -p "$out"
+if [[ -d "$out" && -w "$out" ]];then
+	echo "$out created"
+else
+	echo "Error while creating $out Permission Denied!"
+	exit 1
+fi
+echo "# Linux Security Audit Report
+$(date)">"$out"/report.md
+
+#echo "$json $out"
