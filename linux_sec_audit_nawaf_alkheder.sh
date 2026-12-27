@@ -95,6 +95,71 @@ echo "### $id : $title
 " >>"$out"/report.md
 }
 
+check_system_info(){
+local os
+local kernel="$(uname -r)"
+local id="$(id -u)"
+local priv
+local rec
+local evidence
+
+if [ -r /etc/os-release ];then
+	os="$(grep '^PRETTY_NAME=' /etc/os-release | cut -d= -f2 | tr -d '"')"
+
+else 
+	os="Unknown OS"
+fi
+	
+if [ "$id" -eq 0 ];then
+	priv="root (UID 0)"
+	rec="Keep system and kernel packages updated."
+	
+else
+	priv="non-root ($(whoami), UID : $id)"
+	rec="Run with sudo for full audit coverage (e.g., /etc/shadow). Keep packages updated."
+fi
+
+evidence="OS: $os | Kernel: $kernel | User: $priv"
+record_finding "SYS-001" "System Information and Execution Privileges" "INFO" "LOW" "$evidence" "$rec"
+
+}
+
+check_accounts(){
+#---------------------USR-001--------------------
+local uid0="$(awk -F: '$3 == 0 && $1 != "root" {print $1}' /etc/passwd | paste -sd, -)"
+
+if [ -z "$uid0" ];then
+	record_finding "USR-001" "Non-Root UID 0 Accounts" "PASS" "CRITICAL" "Only root has UID 0" "No action needed"
+	
+else 
+	record_finding "USR-001" "Non-Root UID 0 Accounts" "FAIL" "CRITICAL" "Extra UID 0 accounts: $uid0" "Review and remove unauthorized UID 0 privileges"
+fi
+
+
+#---------------------USR-002--------------------
+local passwd_perm="$(stat -c '%a %U:%G' /etc/passwd)"
+local shadow_perm="$(stat -c '%a %U:%G' /etc/shadow)"
+
+if [[ "$passwd_perm" == "644 root:root" && ( "$shadow_perm" == "640 root:shadow" || "$shadow_perm" == "600 root:shadow" || "$shadow_perm" == "600 root:root" || "$shadow_perm" == "000 root:root" ) ]];then
+	record_finding "USR-002" "Sensitive Identity File Permissions" "PASS" "CRITICAL" "pass_perm : $passwd_perm ,shadow_perm : $shadow_perm" "No action needed"
+else
+	record_finding "USR-002" "Sensitive Identity File Permissions" "FAIL" "CRITICAL" "pass_perm : $passwd_perm ,shadow_perm : $shadow_perm" "Change permissions \"chmod 644 /etc/passwd && chmod 640 /etc/shadow \""
+fi
+
+#---------------------USR-003--------------------
+local empty_pw
+
+if [ ! -r /etc/shadow ];then 
+	record_finding "USR-003" "Accounts with Empty Passwords" "WARN" "LOW" "Cannot read /etc/shadow (insufficient privileges)" "Re-run the audit with sudo to inspect /etc/shadow"
+else
+	empty_pw="$(awk -F: '$2 == "" {print $1}' /etc/shadow | paste -sd, -)"
+		if [ -z "$empty_pw" ];then
+			record_finding "USR-003" "Accounts with Empty Passwords" "PASS" "CRITICAL" "No accounts with empty passwords found in /etc/shadow" "No action needed"
+		else
+			record_finding "USR-003" "Accounts with Empty Passwords" "FAIL" "CRITICAL" "Accounts with empty passwords: $empty_pw" "Set strong passwords or lock these accounts immediately (passwd -l)"
+		fi
+fi
+}
 
 #Arguments arrangment -----------------------------------------------------------------------------------------------
 while [ $# -ne 0 ];do
@@ -157,14 +222,12 @@ fi
 
 #TEST -----------------------------------------------------------------------------------------------------------------
 
-#function test
-record_finding "SSH-001" "SSH Root Login Disabled" "PASS" "HIGH" "PermitRootLogin no" "No action needed"
-record_finding "SSH-002" "Empty Password Login Allowed" "FAIL" "CRITICAL" "PermitEmptyPasswords yes" "Set PermitEmptyPasswords no in sshd_config"
-record_finding "NET-001" "Telnet Port Open" "WARN" "HIGH" "Port 23 listening on 0.0.0.0" "Disable telnet and use SSH instead"
-record_finding "USR-001" "Weak Password Policy" "FAIL" "MED" "PASS_MIN_LEN 4 in /etc/login.defs" "Set minimum password length to 12"
-record_finding "SYS-001" "Kernel Version Checked" "INFO" "LOW" "Linux 6.11.2-amd64" "Keep system packages updated"
+# Run Security Checks
+check_system_info
+check_accounts
 
-#var test
+
+# Generate Summary
 echo "user : $(whoami) | working on : $(hostname) | $(date) 
 
 json : $json 
