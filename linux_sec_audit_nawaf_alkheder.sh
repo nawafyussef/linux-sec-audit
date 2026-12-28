@@ -161,6 +161,47 @@ else
 fi
 }
 
+check_ssh(){
+#---------------------SSH-001--------------------
+local root_login
+
+if [ ! -f /etc/ssh/sshd_config ];then
+	record_finding "SSH-001" "SSH security" "INFO" "LOW" "/etc/ssh/sshd_config Not found" "No action needed if SSH server is not required"
+	return
+elif [ ! -r /etc/ssh/sshd_config ];then
+	record_finding "SSH-001" "SSH security" "WARN" "LOW" "Cannot read file /etc/ssh/sshd_config" "Re-run the audit with sudo to inspect /etc/ssh/sshd_config"
+	return
+fi
+root_login="$(grep -Ei '^[[:space:]]*PermitRootLogin[[:space:]]+' /etc/ssh/sshd_config | head -n 1 | awk '{print tolower($2)}')"
+case "$root_login" in
+	"no")
+	record_finding "SSH-001" "SSH Root Login Configuration" "PASS" "HIGH" "PermitRootLogin is explicitly set to no" "No action needed"
+	;;
+	"yes")
+	record_finding "SSH-001" "SSH Root Login Configuration" "FAIL" "HIGH" "PermitRootLogin is set to yes" "Set \"PermitRootLogin no\" in /etc/ssh/sshd_config and reload sshd"
+	;;
+	*)
+	record_finding "SSH-001" "SSH Root Login Configuration" "WARN" "MED" "PermitRootLogin is ${root_login:-not explicitly set (default: prohibit-password)}" "Set \"PermitRootLogin no\" in /etc/ssh/sshd_config and reload sshd"
+	;;
+esac
+
+#---------------------SSH-002--------------------
+local pass_auth
+
+pass_auth="$(grep -Ei '^[[:space:]]*PasswordAuthentication[[:space:]]+' /etc/ssh/sshd_config | head -n 1 | awk '{print tolower($2)}')"
+case "$pass_auth" in
+	"no")
+	record_finding "SSH-002" "SSH Password Authentication" "PASS" "HIGH" "PasswordAuthentication is explicitly set to no" "No action needed"
+	;;
+	"yes")
+	record_finding "SSH-002" "SSH Password Authentication" "FAIL" "HIGH" "PasswordAuthentication is set to yes" "Disable password logins (\"PasswordAuthentication no\") and use SSH keys"
+	;;
+	*)
+	record_finding "SSH-002" "SSH Password Authentication" "WARN" "MED" "PasswordAuthentication is ${pass_auth:-not explicitly set (default: yes)}" "Disable password logins (\"PasswordAuthentication no\") and use SSH keys"
+	;;
+esac
+}
+
 #Arguments arrangment -----------------------------------------------------------------------------------------------
 while [ $# -ne 0 ];do
 
@@ -225,7 +266,7 @@ fi
 # Run Security Checks
 check_system_info
 check_accounts
-
+check_ssh
 
 # Generate Summary
 echo "user : $(whoami) | working on : $(hostname) | $(date) 
