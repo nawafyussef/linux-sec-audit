@@ -246,6 +246,48 @@ record_finding "FW-001" "Host Firewall Status" "FAIL" "HIGH" "No active host fir
 }
 
 
+check_files(){
+#---------------------FILE-001--------------------
+local risky_suid="$(find /usr/bin /usr/sbin /bin /sbin /usr/local/bin /usr/local/sbin -xdev -type f -perm -4000 2>/dev/null | grep -E '/(python[0-9.]*|perl|php|ruby|vim|nano|less|more|find|awk|bash|sh|tar|cp|env|nmap|nc|gdb)$' | paste -sd, -)"
+
+if [ -z "$risky_suid" ];then
+	record_finding "FILE-001" "High-Risk SUID Binaries" "PASS" "CRITICAL" "No high-risk SUID binaries (GTFOBins) found in standard paths" "No action needed"
+
+else
+	record_finding "FILE-001" "High-Risk SUID Binaries" "FAIL" "CRITICAL" "High-risk SUID binaries detected: $risky_suid" "Remove the SUID bit immediately ('chmod u-s <file>') unless strictly required"
+fi	
+
+#---------------------FILE-002--------------------
+local ww_files="$(find /etc /usr/bin /usr/sbin /bin /sbin -xdev -type f -perm -0002 2>/dev/null | head -n 10 | paste -sd, -)"
+
+if [ -z "$ww_files" ];then
+	record_finding "FILE-002" "World-Writable Files in Critical Paths" "PASS" "HIGH" "No world-writable files found in /etc or system binary directories" "No action needed"
+
+else
+	record_finding "FILE-002" "World-Writable Files in Critical Paths" "FAIL" "HIGH" "World-writable system files found (first 10): $ww_files" "Remove world-writable permissions ('chmod o-w <file>') and verify file integrity"
+fi	
+
+}
+
+check_cron(){
+#---------------------CRON-001--------------------
+if [ ! -e /etc/crontab ] && [ ! -d /etc/cron.d ];then
+	record_finding "CRON-001" "System Cron Permissions and Ownership" "INFO" "LOW" "System cron paths (/etc/crontab, /etc/cron.d) not found" "No action needed if cron is not installed" 
+	return
+fi 
+
+local bad_cron="$(find /etc/crontab /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly ! -type l \( -perm /0022 -o ! -user root \) 2>/dev/null | head -n 10 | paste -sd, -)"
+
+if [ -z "$bad_cron" ];then
+	record_finding "CRON-001" "System Cron Permissions and Ownership" "PASS" "HIGH" "All inspected system cron files and directories are root-owned and not group/world-writable" "No action needed" 
+	
+else
+	record_finding "CRON-001" "System Cron Permissions and Ownership" "FAIL" "HIGH" "Insecure system cron paths detected (first 10): $bad_cron" "Set ownership to root ('chown root:root') and remove group/other write permissions ('chmod go-w')" 
+	
+fi 
+
+}
+
 #Arguments arrangment -----------------------------------------------------------------------------------------------
 while [ $# -ne 0 ];do
 
@@ -313,6 +355,8 @@ check_accounts
 check_ssh
 check_network
 check_firewall
+check_files
+check_cron
 
 # Generate Summary
 echo "user : $(whoami) | working on : $(hostname) | $(date) 
