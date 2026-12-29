@@ -202,6 +202,50 @@ case "$pass_auth" in
 esac
 }
 
+check_network(){
+#---------------------NET-001--------------------
+if ! command -v ss >/dev/null 2>&1; then
+	record_finding "NET-001" "Externally Exposed Listening Ports" "WARN" "LOW" "The 'ss' utility is not installed on this system" "Install iproute2 (ss) to inspect listening network sockets" 
+	return
+fi 
+
+local exposed="$(ss -tulnH | awk '$5 != "" && $5 !~ /^(127\.|\[::1\]|::1)/ {print $1 "(" $5 ")"}' | paste -sd, -)"
+
+if [ -z "$exposed" ];then
+	record_finding "NET-001" "Externally Exposed Listening Ports" "PASS" "LOW" "No TCP/UDP services listening on external interfaces" "No action needed" 
+
+else
+	record_finding "NET-001" "Externally Exposed Listening Ports" "WARN" "MED" "Exposed listening sockets: $exposed" "Review exposed services, bind internal ones to 127.0.0.1, and restrict access via firewall"
+			
+fi
+}
+
+check_firewall(){
+#---------------------FW-001--------------------
+if [ "$(id -u)" -ne 0 ]; then
+	record_finding "FW-001" "Host Firewall Status" "WARN" "LOW" "Cannot inspect firewall state (insufficient privileges)" "Re-run the audit with sudo to inspect firewall rules"
+	return
+fi
+
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status: active'; then
+	record_finding "FW-001" "Host Firewall Status" "PASS" "HIGH" "UFW firewall is active" "No action needed"
+	return
+fi 
+
+if command -v nft >/dev/null 2>&1 && nft list ruleset 2>/dev/null | grep -qE 'policy drop|drop|reject'; then
+	record_finding "FW-001" "Host Firewall Status" "PASS" "HIGH" "Active nftables ruleset detected" "No action needed"
+	return
+fi
+
+if command -v iptables >/dev/null 2>&1 && iptables -S 2>/dev/null | grep -qE '^-A |^-P INPUT (DROP|REJECT)'; then
+	record_finding "FW-001" "Host Firewall Status" "PASS" "HIGH" "Active iptables firewall rules detected" "No action needed"
+	return
+fi	
+
+record_finding "FW-001" "Host Firewall Status" "FAIL" "HIGH" "No active host firewall rules detected (checked ufw, nftables, iptables)" "Enable and configure a host firewall (e.g., 'ufw enable' or nftables ruleset)"
+}
+
+
 #Arguments arrangment -----------------------------------------------------------------------------------------------
 while [ $# -ne 0 ];do
 
@@ -267,6 +311,8 @@ fi
 check_system_info
 check_accounts
 check_ssh
+check_network
+check_firewall
 
 # Generate Summary
 echo "user : $(whoami) | working on : $(hostname) | $(date) 
