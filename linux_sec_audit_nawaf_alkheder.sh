@@ -96,6 +96,7 @@ echo "### $id : $title
 }
 
 check_system_info(){
+#---------------------SYS-001--------------------
 local os
 local kernel="$(uname -r)"
 local id="$(id -u)"
@@ -137,13 +138,13 @@ fi
 
 
 #---------------------USR-002--------------------
-local passwd_perm="$(stat -c '%a %U:%G' /etc/passwd)"
-local shadow_perm="$(stat -c '%a %U:%G' /etc/shadow)"
+local passwd_perm="$(stat -c '%a %U:%G' /etc/passwd 2>/dev/null)"
+local shadow_perm="$(stat -c '%a %U:%G' /etc/shadow 2>/dev/null)"
 
 if [[ "$passwd_perm" == "644 root:root" && ( "$shadow_perm" == "640 root:shadow" || "$shadow_perm" == "600 root:shadow" || "$shadow_perm" == "600 root:root" || "$shadow_perm" == "000 root:root" ) ]];then
-	record_finding "USR-002" "Sensitive Identity File Permissions" "PASS" "CRITICAL" "pass_perm : $passwd_perm ,shadow_perm : $shadow_perm" "No action needed"
+	record_finding "USR-002" "Sensitive Identity File Permissions" "PASS" "CRITICAL" "/etc/passwd: ${passwd_perm:-unavailable} | /etc/shadow: ${shadow_perm:-unavailable}" "No action needed"
 else
-	record_finding "USR-002" "Sensitive Identity File Permissions" "FAIL" "CRITICAL" "pass_perm : $passwd_perm ,shadow_perm : $shadow_perm" "Change permissions \"chmod 644 /etc/passwd && chmod 640 /etc/shadow \""
+	record_finding "USR-002" "Sensitive Identity File Permissions" "FAIL" "CRITICAL" "/etc/passwd: ${passwd_perm:-unavailable} | /etc/shadow: ${shadow_perm:-unavailable}" "Change permissions \"chmod 644 /etc/passwd && chmod 640 /etc/shadow\""
 fi
 
 #---------------------USR-003--------------------
@@ -166,10 +167,10 @@ check_ssh(){
 local root_login
 
 if [ ! -f /etc/ssh/sshd_config ];then
-	record_finding "SSH-001" "SSH security" "INFO" "LOW" "/etc/ssh/sshd_config Not found" "No action needed if SSH server is not required"
+	record_finding "SSH-001" "SSH Root Login Configuration" "INFO" "LOW" "/etc/ssh/sshd_config Not found" "No action needed if SSH server is not required"
 	return
 elif [ ! -r /etc/ssh/sshd_config ];then
-	record_finding "SSH-001" "SSH security" "WARN" "LOW" "Cannot read file /etc/ssh/sshd_config" "Re-run the audit with sudo to inspect /etc/ssh/sshd_config"
+	record_finding "SSH-001" "SSH Root Login Configuration" "WARN" "LOW" "Cannot read file /etc/ssh/sshd_config" "Re-run the audit with sudo to inspect /etc/ssh/sshd_config"
 	return
 fi
 root_login="$(grep -Ei '^[[:space:]]*PermitRootLogin[[:space:]]+' /etc/ssh/sshd_config | head -n 1 | awk '{print tolower($2)}')"
@@ -288,6 +289,88 @@ fi
 
 }
 
+check_kernel(){
+#---------------------KERN-001--------------------
+if [ ! -r /proc/sys/kernel/randomize_va_space ];then
+	record_finding "KERN-001" "Kernel ASLR (randomize_va_space)" "WARN" "LOW" "Cannot read /proc/sys/kernel/randomize_va_space" "Verify procfs access and check kernel.randomize_va_space manually"
+else
+	local aslr="$(tr -d '[:space:]' < /proc/sys/kernel/randomize_va_space)"
+	
+	case "$aslr" in
+		2)
+		record_finding "KERN-001" "Kernel ASLR (randomize_va_space)" "PASS" "HIGH" "ASLR is fully enabled (kernel.randomize_va_space = 2)" "No action needed"
+		;;
+		1)
+		record_finding "KERN-001" "Kernel ASLR (randomize_va_space)" "WARN" "MED" "ASLR is only partially enabled (kernel.randomize_va_space = 1)" "Enable full ASLR ('sysctl -w kernel.randomize_va_space=2') and persist it in /etc/sysctl.conf"
+		;;
+		0)
+		record_finding "KERN-001" "Kernel ASLR (randomize_va_space)" "FAIL" "HIGH" "ASLR is disabled (kernel.randomize_va_space = 0)" "Enable full ASLR ('sysctl -w kernel.randomize_va_space=2') and persist it in /etc/sysctl.conf"
+		;;
+		*)
+		record_finding "KERN-001" "Kernel ASLR (randomize_va_space)" "WARN" "LOW" "Unexpected kernel.randomize_va_space value: ${aslr:-empty}" "Enable full ASLR ('sysctl -w kernel.randomize_va_space=2') and persist it in /etc/sysctl.conf"
+		;;
+	esac
+fi
+
+#---------------------KERN-002--------------------
+if [ ! -r /proc/sys/net/ipv4/tcp_syncookies ];then
+	record_finding "KERN-002" "TCP SYN Cookies Protection" "WARN" "LOW" "Cannot read /proc/sys/net/ipv4/tcp_syncookies" "Verify IPv4 stack availability and inspect net.ipv4.tcp_syncookies manually"
+
+else
+	local syncookies="$(tr -d '[:space:]' < /proc/sys/net/ipv4/tcp_syncookies)"
+	if [ "$syncookies" = "1" ];then
+		record_finding "KERN-002" "TCP SYN Cookies Protection" "PASS" "MED" "TCP SYN cookies are enabled (net.ipv4.tcp_syncookies = 1)" "No action needed"
+	
+	else
+		record_finding "KERN-002" "TCP SYN Cookies Protection" "FAIL" "MED" "TCP SYN cookies are disabled (net.ipv4.tcp_syncookies = ${syncookies:-empty})" "Enable SYN cookies ('sysctl -w net.ipv4.tcp_syncookies=1') and persist it in /etc/sysctl.conf"
+	
+	fi
+
+fi
+}
+
+check_logs(){
+#---------------------LOG-001--------------------
+if ! command -v systemctl >/dev/null 2>&1;then
+	record_finding "LOG-001" "System Logging Service Status" "WARN" "LOW" "systemctl is not available to verify logging services" "Verify manually that a system logging daemon (journald/rsyslog) is running"
+
+else
+	if systemctl is-active --quiet systemd-journald || systemctl is-active --quiet rsyslog; then
+		record_finding "LOG-001" "System Logging Service Status" "PASS" "HIGH" "System logging service is active (systemd-journald or rsyslog)" "No action needed"
+	
+	else
+		record_finding "LOG-001" "System Logging Service Status" "FAIL" "HIGH" "No active system logging service detected (systemd-journald and rsyslog are inactive)" "Enable and start systemd-journald or rsyslog to maintain audit logs"
+	
+	fi		
+fi
+#---------------------LOG-002--------------------
+local failed_count
+
+if [ "$(id -u)" -ne 0 ];then
+	record_finding "LOG-002" "Failed SSH Login Attempts (Last 24h)" "WARN" "LOW" "Cannot inspect full authentication logs without root privileges" "Re-run the audit with sudo to inspect authentication failure logs"
+	return
+	
+elif command -v journalctl >/dev/null 2>&1;then
+	failed_count="$(journalctl --since "24 hours ago" -u ssh -u sshd --no-pager 2>/dev/null | awk '/Failed password|Invalid user|authentication failure/ {c++} END {print c+0}')"
+
+elif [ -r /var/log/auth.log ];then
+	failed_count="$(awk '/Failed password|Invalid user|authentication failure/ {c++} END {print c+0}' /var/log/auth.log)"
+	
+else
+	record_finding "LOG-002" "Failed SSH Login Attempts (Last 24h)" "WARN" "LOW" "Neither journalctl nor /var/log/auth.log is available for inspection" "Ensure system authentication logging is enabled and accessible"
+	return
+fi
+
+if [ "$failed_count" -le 5 ];then
+		record_finding "LOG-002" "Failed SSH Login Attempts (Last 24h)" "PASS" "LOW" "Low failed SSH login volume in the last 24h: $failed_count attempt(s)" "No action needed"
+	elif [ "$failed_count" -le 20 ];then
+		record_finding "LOG-002" "Failed SSH Login Attempts (Last 24h)" "WARN" "MED" "Elevated failed SSH login attempts in the last 24h: $failed_count attempt(s)" "Review source IPs in auth logs and consider rate-limiting or fail2ban"
+	else
+		record_finding "LOG-002" "Failed SSH Login Attempts (Last 24h)" "FAIL" "HIGH" "High volume of failed SSH logins in the last 24h: $failed_count attempt(s)" "Investigate potential brute-force activity immediately, restrict SSH access, and enable fail2ban"
+fi
+
+}
+
 #Arguments arrangment -----------------------------------------------------------------------------------------------
 while [ $# -ne 0 ];do
 
@@ -296,7 +379,7 @@ while [ $# -ne 0 ];do
 		-o)
 		if [ -z "$2" ];then
 
-			echo "No Argument Found after -o! \"use --help\"" >&2
+			echo "No Argument Found after -o! \"use --help or -h\"" >&2
 			exit 1
 		elif [ "${2:0:1}" == "-" ];then
 			echo "Wrong Argument \"Enter output directory path after -o\"" >&2
@@ -306,9 +389,9 @@ while [ $# -ne 0 ];do
 			shift 2
 		fi;;
 	
-		--help)
+		--help|-h)
 		echo "Arguments: 
-		--help : help instructions.
+		--help | -h : help instructions.
 		-o [destination] : destination of output directory.
 		--json : Enable JSON output" 
 		exit 0;;
@@ -318,7 +401,7 @@ while [ $# -ne 0 ];do
 		shift 1;;
 
 		*)
-		echo "Wrong Argument \"use --help\"" >&2
+		echo "Wrong Argument \"use --help or -h\"" >&2
 		exit 1;;
 	esac
 done
@@ -357,6 +440,8 @@ check_network
 check_firewall
 check_files
 check_cron
+check_kernel
+check_logs
 
 # Generate Summary
 echo "user : $(whoami) | working on : $(hostname) | $(date) 
